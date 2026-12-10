@@ -16,13 +16,11 @@ does not use any wrapper functions. The following features are tested:
         can decode and verify the payload. The payload contains information
         like the organization and collaboration ids.
     Session folder
-        On vantage6 5.2+ nodes, checks that the session folder (which holds the
-        session dataframes) is read-only for the algorithm. On older nodes,
-        checks that it is writable.
+        Checks that the session folder (which holds the session dataframes) is
+        read-only for the algorithm.
     Shared session folder
         Creates a file in the folder that tasks in the same session use to share
-        files, and reads it back. On nodes older than 5.2, this is the session
-        folder itself.
+        files, and reads it back.
     Local proxy
         Sends an authenticated request to the local proxy. The local proxy is used to reach
         the central server from the algorithm container. This is needed as
@@ -62,10 +60,6 @@ from vantage6.algorithm.decorator.action import federated
 from vantage6.algorithm.tools.util import get_env_var
 
 from v6_diagnostics.util import DiagnosticResult, header
-
-# Set by vantage6 5.2+ nodes. Not taken from ContainerEnvNames, so that this
-# algorithm keeps working with algorithm tools < 5.2.
-SESSION_SHARED_FOLDER_ENV = "SESSION_SHARED_FOLDER"
 
 
 def diagnose_environment() -> DiagnosticResult:
@@ -194,54 +188,31 @@ def diagnose_isolation() -> DiagnosticResult:
     return diagnostic
 
 
-def _has_session_shared_folder() -> bool:
-    """Nodes of vantage6 5.2+ provide a separate, writable shared session folder."""
-    return SESSION_SHARED_FOLDER_ENV in os.environ
-
-
-def _write_and_read_back(folder: Path) -> bool:
-    """Write a test file to the folder and check that it can be read back."""
-    test_word = "test"
-    folder.mkdir(parents=True, exist_ok=True)
-    test_file = folder / "v6_diagnostics_test.txt"
-    test_file.write_text(test_word, encoding="utf-8")
-    return test_file.read_text(encoding="utf-8") == test_word
-
-
 def diagnose_session_folder() -> DiagnosticResult:
     """
-    Diagnose the session folder.
+    Diagnose that the session folder is read-only.
 
-    Since vantage6 5.2, the session folder (which holds the session dataframes) is
-    mounted read-only: only the node may write to it. On such nodes, this checks that
-    the algorithm cannot write to it. Older nodes mount it writable, so there it
-    checks that it can be written to.
+    The session folder holds the session dataframes, which only the node may write.
     """
     header("Diagnose the session folder")
     try:
         session_folder = Path(get_env_var("SESSION_FOLDER"))
-        if not _has_session_shared_folder():
-            success = _write_and_read_back(session_folder)
-            diagnostic = DiagnosticResult(
-                "SESSION_FOLDER", success, "session folder is writable (node < 5.2)"
+        try:
+            (session_folder / "v6_diagnostics_test.txt").write_text(
+                "test", encoding="utf-8"
             )
-        else:
-            try:
-                (session_folder / "v6_diagnostics_test.txt").write_text(
-                    "test", encoding="utf-8"
-                )
-                diagnostic = DiagnosticResult(
-                    "SESSION_FOLDER",
-                    False,
-                    "algorithm could write to the session folder, which should be "
-                    "read-only",
-                )
-            except OSError as exc:
-                if exc.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
-                    raise
-                diagnostic = DiagnosticResult(
-                    "SESSION_FOLDER", True, "session folder is read-only"
-                )
+            diagnostic = DiagnosticResult(
+                "SESSION_FOLDER",
+                False,
+                "algorithm could write to the session folder, which should be "
+                "read-only",
+            )
+        except OSError as exc:
+            if exc.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
+                raise
+            diagnostic = DiagnosticResult(
+                "SESSION_FOLDER", True, "session folder is read-only"
+            )
     except Exception as exc:
         diagnostic = DiagnosticResult("SESSION_FOLDER", False, exception=exc)
 
@@ -252,18 +223,16 @@ def diagnose_session_folder() -> DiagnosticResult:
 def diagnose_session_shared_folder() -> DiagnosticResult:
     """
     Diagnose that the folder to share files between tasks of a session is writable.
-
-    This is the shared session folder on vantage6 5.2+ nodes, and the session folder
-    itself on older nodes.
     """
     header("Diagnose the shared session folder")
+    test_word = "test"
     try:
-        folder = Path(
-            os.environ.get(SESSION_SHARED_FOLDER_ENV, get_env_var("SESSION_FOLDER"))
-        )
-        diagnostic = DiagnosticResult(
-            "SESSION_SHARED_FOLDER", _write_and_read_back(folder)
-        )
+        folder = Path(get_env_var("SESSION_SHARED_FOLDER"))
+        folder.mkdir(parents=True, exist_ok=True)
+        test_file = folder / "v6_diagnostics_test.txt"
+        test_file.write_text(test_word, encoding="utf-8")
+        success = test_file.read_text(encoding="utf-8") == test_word
+        diagnostic = DiagnosticResult("SESSION_SHARED_FOLDER", success)
     except Exception as exc:
         diagnostic = DiagnosticResult("SESSION_SHARED_FOLDER", False, exception=exc)
 

@@ -114,27 +114,17 @@ def test_diagnose_isolation_fails_when_reachable(monkeypatch):
     assert result.success is False
 
 
-def test_diagnose_session_folder_writable_on_old_node(tmp_path, monkeypatch):
-    """Nodes < 5.2 have no shared folder and mount the session folder writable"""
-    monkeypatch.setenv("SESSION_FOLDER", str(tmp_path))
-    monkeypatch.delenv(bf.SESSION_SHARED_FOLDER_ENV, raising=False)
-
-    result = bf.diagnose_session_folder()
-    assert result.success is True
-    assert (tmp_path / "v6_diagnostics_test.txt").exists()
-
-
-def _setup_5_2_node(tmp_path, monkeypatch):
+def _setup_session_folders(tmp_path, monkeypatch):
     session = tmp_path / "session"
     shared = tmp_path / "shared"
     session.mkdir()
     monkeypatch.setenv("SESSION_FOLDER", str(session))
-    monkeypatch.setenv(bf.SESSION_SHARED_FOLDER_ENV, str(shared))
+    monkeypatch.setenv("SESSION_SHARED_FOLDER", str(shared))
     return session, shared
 
 
 def test_diagnose_session_folder_read_only(tmp_path, monkeypatch):
-    _setup_5_2_node(tmp_path, monkeypatch)
+    _setup_session_folders(tmp_path, monkeypatch)
 
     def raise_read_only(*_args, **_kwargs):
         raise OSError(errno.EROFS, "Read-only file system")
@@ -146,29 +136,20 @@ def test_diagnose_session_folder_read_only(tmp_path, monkeypatch):
 
 
 def test_diagnose_session_folder_fails_when_writable(tmp_path, monkeypatch):
-    """On 5.2+ nodes, an algorithm must not be able to write the session folder"""
-    _setup_5_2_node(tmp_path, monkeypatch)
+    """An algorithm must not be able to write the session folder"""
+    _setup_session_folders(tmp_path, monkeypatch)
 
     result = bf.diagnose_session_folder()
     assert result.success is False
 
 
 def test_diagnose_session_shared_folder(tmp_path, monkeypatch):
-    session, shared = _setup_5_2_node(tmp_path, monkeypatch)
+    session, shared = _setup_session_folders(tmp_path, monkeypatch)
 
     result = bf.diagnose_session_shared_folder()
     assert result.success is True
     assert (shared / "v6_diagnostics_test.txt").exists()
     assert not (session / "v6_diagnostics_test.txt").exists()
-
-
-def test_diagnose_session_shared_folder_falls_back(tmp_path, monkeypatch):
-    monkeypatch.setenv("SESSION_FOLDER", str(tmp_path))
-    monkeypatch.delenv(bf.SESSION_SHARED_FOLDER_ENV, raising=False)
-
-    result = bf.diagnose_session_shared_folder()
-    assert result.success is True
-    assert (tmp_path / "v6_diagnostics_test.txt").exists()
 
 
 def test_diagnose_dataframe_readable(tmp_path, monkeypatch):
