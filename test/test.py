@@ -5,6 +5,7 @@ Run pytest to test v6-diagnostics locally.
     uv run pytest test/test.py -v
 """
 
+import errno
 import importlib
 
 import pandas as pd
@@ -70,18 +71,23 @@ def test_diagnose_token(monkeypatch):
 def test_diagnose_local_proxy(monkeypatch):
     monkeypatch.setenv("HOST", "http://localhost")
     monkeypatch.setenv("PORT", "5000")
+    monkeypatch.setenv("CONTAINER_TOKEN", "test-token")
 
     class MockResponse:
         status_code = 200
 
-    monkeypatch.setattr(
-        bf.requests,
-        "get",
-        lambda *_args, **_kwargs: MockResponse(),
-    )
+    calls = []
+
+    def mock_get(*args, **kwargs):
+        calls.append((args, kwargs))
+        return MockResponse()
+
+    monkeypatch.setattr(bf.requests, "get", mock_get)
 
     result = bf.diagnose_local_proxy()
     assert result.success is True
+    # HQ requires authentication for /version since 5.2
+    assert calls[0][1]["headers"] == {"Authorization": "Bearer test-token"}
 
 
 def test_diagnose_isolation_blocks_connection(monkeypatch):
@@ -108,12 +114,42 @@ def test_diagnose_isolation_fails_when_reachable(monkeypatch):
     assert result.success is False
 
 
-def test_diagnose_session_folder(tmp_path, monkeypatch):
-    monkeypatch.setenv("SESSION_FOLDER", str(tmp_path))
+def _setup_session_folders(tmp_path, monkeypatch):
+    session = tmp_path / "session"
+    shared = tmp_path / "shared"
+    session.mkdir()
+    monkeypatch.setenv("SESSION_FOLDER", str(session))
+    monkeypatch.setenv("SESSION_SHARED_FOLDER", str(shared))
+    return session, shared
+
+
+def test_diagnose_session_folder_read_only(tmp_path, monkeypatch):
+    _setup_session_folders(tmp_path, monkeypatch)
+
+    def raise_read_only(*_args, **_kwargs):
+        raise OSError(errno.EROFS, "Read-only file system")
+
+    monkeypatch.setattr(bf.Path, "write_text", raise_read_only)
 
     result = bf.diagnose_session_folder()
     assert result.success is True
-    assert (tmp_path / "v6_diagnostics_test.txt").exists()
+
+
+def test_diagnose_session_folder_fails_when_writable(tmp_path, monkeypatch):
+    """An algorithm must not be able to write the session folder"""
+    _setup_session_folders(tmp_path, monkeypatch)
+
+    result = bf.diagnose_session_folder()
+    assert result.success is False
+
+
+def test_diagnose_session_shared_folder(tmp_path, monkeypatch):
+    session, shared = _setup_session_folders(tmp_path, monkeypatch)
+
+    result = bf.diagnose_session_shared_folder()
+    assert result.success is True
+    assert (shared / "v6_diagnostics_test.txt").exists()
+    assert not (session / "v6_diagnostics_test.txt").exists()
 
 
 def test_diagnose_dataframe_readable(tmp_path, monkeypatch):
@@ -147,8 +183,9 @@ def test_base_features():
     results = client.wait_for_results(task.get("id"))
     assert results
     diagnostics = results[0]
-    assert len(diagnostics) == 10
+    assert len(diagnostics) == 11
     assert {diag["name"] for diag in diagnostics} == {
+        "SESSION_SHARED_FOLDER",
         "ENVIRONMENT",
         "INPUT_FILE",
         "OUTPUT_FILE",

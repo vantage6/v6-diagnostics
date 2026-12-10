@@ -15,12 +15,14 @@ does not use any wrapper functions. The following features are tested:
         Prints the contents of the token file. It should contain a JWT that you
         can decode and verify the payload. The payload contains information
         like the organization and collaboration ids.
-    Temporary directory
-        Creates a file in the temporary directory. The temporary directory is
-        a directory that is shared between all containers that share the same
-        run id. This checks that the temporary directory is writable.
+    Session folder
+        Checks that the session folder (which holds the session dataframes) is
+        read-only for the algorithm.
+    Shared session folder
+        Creates a file in the folder that tasks in the same session use to share
+        files, and reads it back.
     Local proxy
-        Sends a request to the local proxy. The local proxy is used to reach
+        Sends an authenticated request to the local proxy. The local proxy is used to reach
         the central server from the algorithm container. This is needed as
         parent containers need to be able to create child containers
         (=subtasks). The local proxy also handles encryption/decryption of the
@@ -39,6 +41,7 @@ does not use any wrapper functions. The following features are tested:
 # TODO: check that the temporary volume is readable and writable by the
 #       child algorithm container.
 # TODO: child container should trigger different function
+import errno
 import os
 from pathlib import Path
 
@@ -119,7 +122,12 @@ def diagnose_local_proxy() -> DiagnosticResult:
     try:
         host = get_env_var("HOST")
         port = get_env_var("PORT")
-        response = requests.get(f"{host}:{port}/version")
+        # HQ requires authentication for /version since vantage6 5.2
+        token = get_env_var("CONTAINER_TOKEN")
+        response = requests.get(
+            f"{host}:{port}/version",
+            headers={"Authorization": f"Bearer {token}"},
+        )
         diagnostic = DiagnosticResult("LOCAL_PROXY", response.status_code == 200)
     except Exception as exc:
         diagnostic = DiagnosticResult("LOCAL_PROXY", False, exception=exc)
@@ -181,18 +189,52 @@ def diagnose_isolation() -> DiagnosticResult:
 
 
 def diagnose_session_folder() -> DiagnosticResult:
-    """Diagnose that the session folder is writable."""
+    """
+    Diagnose that the session folder is read-only.
+
+    The session folder holds the session dataframes, which only the node may write.
+    """
     header("Diagnose the session folder")
-    test_word = "test"
     try:
         session_folder = Path(get_env_var("SESSION_FOLDER"))
-        session_folder.mkdir(parents=True, exist_ok=True)
-        test_file = session_folder / "v6_diagnostics_test.txt"
-        test_file.write_text(test_word, encoding="utf-8")
-        success = test_file.read_text(encoding="utf-8") == test_word
-        diagnostic = DiagnosticResult("SESSION_FOLDER", success)
+        try:
+            (session_folder / "v6_diagnostics_test.txt").write_text(
+                "test", encoding="utf-8"
+            )
+            diagnostic = DiagnosticResult(
+                "SESSION_FOLDER",
+                False,
+                "algorithm could write to the session folder, which should be "
+                "read-only",
+            )
+        except OSError as exc:
+            if exc.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
+                raise
+            diagnostic = DiagnosticResult(
+                "SESSION_FOLDER", True, "session folder is read-only"
+            )
     except Exception as exc:
         diagnostic = DiagnosticResult("SESSION_FOLDER", False, exception=exc)
+
+    print(diagnostic)
+    return diagnostic
+
+
+def diagnose_session_shared_folder() -> DiagnosticResult:
+    """
+    Diagnose that the folder to share files between tasks of a session is writable.
+    """
+    header("Diagnose the shared session folder")
+    test_word = "test"
+    try:
+        folder = Path(get_env_var("SESSION_SHARED_FOLDER"))
+        folder.mkdir(parents=True, exist_ok=True)
+        test_file = folder / "v6_diagnostics_test.txt"
+        test_file.write_text(test_word, encoding="utf-8")
+        success = test_file.read_text(encoding="utf-8") == test_word
+        diagnostic = DiagnosticResult("SESSION_SHARED_FOLDER", success)
+    except Exception as exc:
+        diagnostic = DiagnosticResult("SESSION_SHARED_FOLDER", False, exception=exc)
 
     print(diagnostic)
     return diagnostic
