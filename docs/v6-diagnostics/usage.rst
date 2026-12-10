@@ -24,6 +24,15 @@ Central diagnostics for container infrastructure. When session dataframes are
 attached to the task, ``base_features`` also verifies they can be read from the
 session folder.
 
+On vantage6 5.2+ nodes, the session folder is read-only for algorithms, and
+``SESSION_FOLDER`` checks that it cannot be written to. ``SESSION_SHARED_FOLDER``
+checks that the folder in which tasks of a session share files is writable. On
+older nodes, both checks write to the (writable) session folder.
+
+``ISOLATION`` checks that the algorithm cannot reach the internet. This relies on
+the node's Kubernetes network policies, so it fails on clusters that do not enforce
+them, such as Docker Desktop's built-in Kubernetes.
+
 ``diagnose_local_proxy_subtask_stop``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

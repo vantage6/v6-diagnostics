@@ -17,6 +17,7 @@ from v6_diagnostics.base_features import (  # noqa: F401
     diagnose_local_proxy_subtask_stop,
     diagnose_isolation,
     diagnose_session_folder,
+    diagnose_session_shared_folder,
     diagnose_dataframe_readable,
     diagnose_database,
 )
@@ -48,6 +49,7 @@ def base_features(client: AlgorithmClient) -> list[DiagnosticResult]:
         diagnose_local_proxy_subtask(client).json,
         diagnose_isolation().json,
         diagnose_session_folder().json,
+        diagnose_session_shared_folder().json,
         diagnose_dataframe_readable().json,
         diagnose_database().json,
     ]
